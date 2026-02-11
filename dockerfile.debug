@@ -1,0 +1,17 @@
+FROM --platform=$TARGETPLATFORM golang:alpine AS builder
+
+# Install the latest version of Delve
+RUN go install github.com/go-delve/delve/cmd/dlv@latest
+
+FROM ghcr.io/frozenprocess/kubernetes-qos:v0.0.1-arm64 AS base
+
+FROM alpine:latest
+COPY --from=base /app /app 
+COPY --from=builder /go/bin/dlv /go/bin/dlv
+WORKDIR /app
+# Expose both the apps port and debugger
+EXPOSE 8080 40000
+ENV SERVER_PORT=8080
+ENV SERVER_HOST=0.0.0.0
+# Start Delve
+ENTRYPOINT [ "/go/bin/dlv", "--listen=:40000", "--headless=true", "--api-version=2", "--log", "exec", "/app/streamer" ]

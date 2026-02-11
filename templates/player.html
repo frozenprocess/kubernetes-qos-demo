@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ .title }}</title>
+  <link href="assets/bootstrap.min.css" rel="stylesheet">
+  <link href="assets/main.css" rel="stylesheet">
+  <script src="assets/hls.js"></script>
+  <script src="assets/bootstrap.bundle.min.js"></script>
+  <script src="assets/buttons.js"></script>
+  <script src="assets/chart.js"></script>
+  <link rel="icon" type="image/x-icon"  href="assets/favicon.ico">
+</head>
+
+<body>
+<div class="container-fluid">
+  <div class="row">
+    <div class="col">
+      <div class="p-5 mb-4 bg-body-tertiary rounded-3 border">
+        <div class="container-fluid py-4">
+          <h1 class="display-6 fw-bold">Calico HLS Bandwidth Demo for Kubernetes</h1>
+
+          <p class="fs-5 text-muted col-md-10">
+            HLS is an adaptive streaming protocol that downloads videos in chunks (“segments”).
+            If the network can’t deliver segments fast enough,
+            the player either <strong>drops to a lower quality</strong> (ABR) or starts <strong>buffering</strong>.
+            While some platforms do tier quality by subscription level (e.g., Netflix's Basic vs Standard vs Premium plans, YouTube's 4K behind Premium), this is typically a business logic decision rather than ABR itself prioritizing users. ABR responds to network conditions; subscription tiers gate access to higher bitrate streams in the manifest.
+          </p>
+          <p class="fs-5 text-muted col-md-10">
+            In this demo you will use QoS annotations to affect HLS playback in real time.
+            Goal is to use the example bandwidth limits as “gates” to step down the quality ladder.
+            Basically, you’re simulating different network conditions going from "1440p → 1080p → 720p → 480p".
+          </p>
+          <p class="fs-5 text-muted col-md-10">
+            At the bottom of this page you’ll find example commands to apply QoS limits that correspond to each step down the ladder.
+            By using these commands the video player on the left will automatically adjust quality based on the available bandwidth.
+            Video player on the right however is pinned to 1440p as a stress test, so it should start buffering as soon as you apply any QoS limit.
+          </p>
+
+          <div class="row g-3 mt-2">
+            <div class="col-lg-6">
+              <div class="p-4 bg-white border rounded-3 h-100">
+                <h5 class="fw-bold mb-2">Key idea</h5>
+                <p class="mb-2">
+                  Each rendition has a “cost” (bitrate). To play smoothly, the player needs
+                  <strong>available throughput ≥ rendition bitrate</strong> (plus a little headroom).
+                </p>
+                <ul class="mb-0">
+                  <li><span class="badge text-bg-secondary">Bitrate</span> is the rendition’s advertised rate from the HLS master playlist.</li>
+                  <li><span class="badge text-bg-warning">Bandwidth Est</span> is hls.js' measured estimate (based on segment downloads).</li>
+                  <li><span class="badge text-bg-info">Buffer</span> is how many seconds of video are queued ahead of playback.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="col-lg-6">
+              <div class="p-4 bg-white border rounded-3 h-100">
+                <h5 class="fw-bold mb-2">How to interpret the ladder</h5>
+                <p class="mb-2">
+                  When you apply a Calico QoS limit (for example <code>egressBandwidth: 8M</code>), you’re
+                  setting a hard ceiling on throughput. The player will pick the <strong>highest threshold</strong>
+                  that fits under that ceiling.
+                </p>
+                <div class="alert alert-secondary mb-0">
+                  <strong>Rule of thumb:</strong><br>
+                  If <code>Bandwidth Est</code> drops below a threshold’s bitrate, ABR will step down.
+                  If it drops below the lowest threshold, you’ll force buffering.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button class="stat btn btn-secondary" hidden>Toggle Stats</button>
+    </div>
+  </div>
+  
+  <div class="row">
+    <div class="col video-wrapper">
+      <div class="card">
+        <div class="card-header">
+          <strong>Adaptive bitrate streaming (auto quality)</strong>
+        </div>
+        <video id="my-video" class="card-img-top" controls preload="none" height="264" poster="assets/poster.png"></video>
+        <div class="card-body">
+          <div id="quality-buttons1" class="btn-group btn-group-sm w-100" role="group" style="display: none;">
+            <button type="button" class="btn btn-outline-primary active" data-level="-1">Auto</button>
+          </div>
+          <p class="card-text video-stats"></p>
+        </div>
+        <div class="card-footer">
+          <div class="chart-wrapper">
+            <canvas id="chart-my-video"></canvas>
+          </div>
+          <div class="input-group mb-2">
+            <input id="hls-url1" type="text" size="60" class="form-control" value="{{ .streama }}/main.m3u8">
+            <button id="load-hls" class="btn btn-primary">Load Stream</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col video-wrapper">
+      <div class="card">
+        <div class="card-header">
+          <strong>Pinned to 1440p (stress test)</strong>
+        </div>
+        <video id="only-1440p" class="card-img-top" controls preload="none" height="264" poster="assets/poster.png"></video>
+        <div class="card-body">
+          <div id="quality-buttons2" class="btn-group btn-group-sm w-100" role="group" style="display: none;">
+            <button type="button" class="btn btn-outline-primary active" data-level="-1">Auto</button>
+          </div>
+          <p class="card-text video-stats"></p>
+        </div>
+          <div class="card-footer">
+            <div class="chart-wrapper">
+              <canvas id="chart-only-1440p"></canvas>
+            </div>
+            <div class="input-group mb-2">
+                  <input id="hls-url2" type="text" size="60" class="form-control" value="{{ .streamb }}/main.m3u8">
+              <button id="load-hls" class="btn btn-primary">Load Stream</button>
+            </div>
+          </div>
+        </div>
+      </div>
+  </div>
+
+  <div class="alert alert-warning alert-dismissible fade show" role="alert">
+    <strong>Switch units</strong>
+      <div class="btn-group btn-group-sm w-10 float-end" role="group">
+        <button class="btn btn-outline-secondary active" onclick="setBitrateUnit('bps', this)">bps</button>
+        <button class="btn btn-outline-secondary" onclick="setBitrateUnit('kbps', this)">kbps</button>
+        <button class="btn btn-outline-secondary" onclick="setBitrateUnit('mbps', this)">Mbps</button>
+        <button class="btn btn-outline-secondary" onclick="setBitrateUnit('mb', this)">MB/s</button>
+      </div>
+  </div>
+
+          <h2 class="h4 fw-bold">“QoS gates” you can try live</h2>
+          <p class="fs-6 text-muted col-md-10">
+            These are intentionally chosen to sit just below each threshold. Start playback, then apply a gate and watch
+            the player step down.
+          </p>
+
+          <div class="row g-3">
+            <div class="col-lg-6">
+              <div class="p-4 bg-white border rounded-3 h-100">
+                <h5 class="fw-bold mb-2">Gate: 8M (1440p → 1080p)</h5>
+                <p class="mb-2">
+                  1440p needs ~21 Mbps, so at 8M the ABR player will stop choosing it and settle at 1080p.
+                </p>
+                <pre class="mb-0 bg-dark"><code class="text-wrap text-white">kubectl patch --type=merge pod/streama -p '{"metadata":{"annotations":{"qos.projectcalico.org/egressBandwidth":"8M","qos.projectcalico.org/egressBurst":"6M"}}}'</code></pre>
+              </div>
+            </div>
+
+            <div class="col-lg-6">
+              <div class="p-4 bg-white border rounded-3 h-100">
+                <h5 class="fw-bold mb-2">Gate: 8M (1080p → 720p)</h5>
+                <p class="mb-2">
+                  1080p needs ~14.5 Mbps, so with an 8M cap the player drops to the ~7 Mbps 720p threshold.
+                </p>
+                <pre class="mb-0 bg-dark"><code class="text-wrap text-white">kubectl patch --type=merge pod/streama -p '{"metadata":{"annotations":{"qos.projectcalico.org/egressBandwidth":"1.2M","qos.projectcalico.org/egressBurst":"2M"}}}'</code></pre>
+              </div>
+            </div>
+
+            <div class="col-lg-6">
+              <div class="p-4 bg-white border rounded-3 h-100">
+                <h5 class="fw-bold mb-2">Gate: 3M (720p → 480p)</h5>
+                <p class="mb-2">
+                  720p needs ~7 Mbps, so at 3M the player will only sustain the ~2.1 Mbps 480p threshold.
+                </p>
+                <pre class="mb-0 bg-dark"><code class="text-wrap text-white">kubectl patch --type=merge pod/streama -p '{"metadata":{"annotations":{"qos.projectcalico.org/egressBandwidth":"1M","qos.projectcalico.org/egressBurst":"1.2M"}}}'</code></pre>
+              </div>
+            </div>
+
+            <div class="col-lg-6">
+              <div class="p-4 bg-white border rounded-3 h-100">
+                <h5 class="fw-bold mb-2">Gate: 1500K (buffering)</h5>
+                <p class="mb-2">
+                  Below ~2.1 Mbps even 480p can’t keep up. Expect buffer to drain and playback to stall.
+                </p>
+                <pre class="mb-0 bg-dark"><code class="text-wrap text-white">kubectl patch --type=merge pod/streama -p '{"metadata":{"annotations":{"qos.projectcalico.org/egressBandwidth":"366890","qos.projectcalico.org/egressBurst":"865885"}}}'</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="alert alert-warning mt-4 mb-0">
+            <strong>Why Burst matters:</strong> If you don’t set <code>egressBurst</code>, Calico’s default is huge.
+            For a predictable demo, always set <code>egressBurst</code> alongside <code>egressBandwidth</code>, and add
+            <code>egressPeakrate</code> if you want to cap how fast bursts can happen.
+          </div>
+</div>
+<footer class="fixed-bottom bg-body-tertiary  text-center text-light py-2">
+  <span class="float-start px-4"><a class="github-button" href="https://github.com/projectcalico/calico" data-color-scheme="no-preference: light; light: light; dark: dark;" data-icon="octicon-star" data-size="large" aria-label="Star frozenprocess/hls-qos-demo on GitHub">Star</a></span>
+  <small class="text-muted">
+    Made by <a target="_blank" href="https://www.linkedin.com/in/rramezanpour/">frozenprocess</a> with <span style="color: #e25555;font-family: 'Roboto', sans-serif;">&#127866;</span> and <span style="color: #e25555;font-family: 'Roboto', sans-serif;">&hearts;</span>.
+    <!-- Place this tag where you want the button to render. -->
+  </small>
+</footer>
+</body>
+<script>const streama="{{ .streama }}"; const streamb="{{ .streamb }}";</script>
+<script src="assets/hls-qos-demo.js"></script>
+</html>
